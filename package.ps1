@@ -17,7 +17,7 @@ Write-Host ('Packaging {0} v{1}' -f $modName, $modVersion)
 $sptDir = '{0}\SPT_Runtime' -f $packageDir 
 $modsDir = '{0}\user\mods' -f $sptDir
 $bepInExDir = '{0}\BepInEx' -f $packageDir
-$pluginsDir = '{0}\plugins' -f $bepInExDir
+$pluginsDir = '{0}\plugins\{1}' -f $bepInExDir, $modName
 Remove-Item -Path $sptDir -Recurse -Force
 Remove-Item -Path $bepInExDir -Recurse -Force
 $null = mkdir $modsDir -ea 0

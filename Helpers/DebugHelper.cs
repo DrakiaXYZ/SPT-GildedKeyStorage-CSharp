@@ -53,13 +53,13 @@ public class DebugHelper(
             if (!itemHelper.IsOfBaseclass(item.Id, BaseClasses.KEY)) continue;
 
             // Skip quest keys
-            if (item.Properties!.QuestItem.GetValueOrDefault(false)) continue;
+            if (item.Properties!.QuestItem) continue;
 
             // Skip secret exfil items
-            if (item.Properties!.IsSecretExitRequirement.GetValueOrDefault(false)) continue;
+            if (item.Properties!.IsSecretExitRequirement) continue;
 
             // Find keys with 10 or less uses
-            if (item.Properties.MaximumNumberOfUsage <= 10)
+            if (item.Properties!.MaximumNumberOfUsage <= 10)
             {
                 logger.LogWithColor($"      \"{item.Id}\", // {localeService.GetLocaleDb()[$"{item.Id} Name"]}, Uses: {item.Properties.MaximumNumberOfUsage}", Color.Cyan);
             }
@@ -92,10 +92,13 @@ public class DebugHelper(
             if (!itemHelper.IsOfBaseclass(item.Id, BaseClasses.KEY)) continue;
 
             // Skip quest keys
-            if (item.Properties!.QuestItem.GetValueOrDefault(false)) continue;
+            if (item.Properties!.QuestItem) continue;
+
+            // Skip keys with 0 uses
+            if (item.Properties!.MaximumNumberOfUsage == 0) continue;
 
             // Skip secret exfil items
-            if (item.Properties!.IsSecretExitRequirement.GetValueOrDefault(false))
+            if (item.Properties!.IsSecretExitRequirement)
             {
                 if (keysInConfig.Contains(item.Id))
                 {

@@ -1,119 +1,36 @@
 ﻿using BepInEx;
+using BepInEx.Unity.IL2CPP;
 using DrakiaXYZ.GildedKeyStorage.ClientMod.VersionChecker;
 using EFT;
 using EFT.InventoryLogic;
+using EFT.UI;
 using EFT.UI.DragAndDrop;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using Il2CppMicrosoft.Extensions.Logging;
+using SPTushonka.Reflection.Patching;
 using System;
-using System.Linq;
 using System.Reflection;
+using UnityEngine.UI;
 
 namespace DrakiaXYZ.GildedKeyStorage.ClientMod
 {
-    [BepInPlugin("xyz.drakia.gildedkeystorage", "DrakiaXYZ-GildedKeyStorage", "2.1.1")]
-    [BepInDependency("com.SPT.core", "4.1.0")]
-    public class GildedKeyStoragePlugin : BaseUnityPlugin
+    [BepInPlugin("xyz.drakia.gildedkeystorage", "DrakiaXYZ-GildedKeyStorage", "2.2.0")]
+    [BepInDependency("com.sptushonka.core", "~5.0.0")]
+    public class GildedKeyStoragePlugin : BasePlugin
     {
-        public void Awake()
+        public override void Load()
         {
-            if (!TarkovVersion.CheckEftVersion(Logger, Info, Config))
+            if (!TarkovVersion.CheckEftVersion(Log, MetadataHelper.GetMetadata(this), Config))
             {
-                throw new Exception($"Invalid EFT Version");
+                return;
             }
 
-            new RemoveSlotItemsForMapEntryPatch().Enable();
             new HideSpecialSlotGrids().Enable();
             new LoggerBonePatch().Enable();
-        }
-    }
-
-    class RemoveSlotItemsForMapEntryPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            var desiredType = typeof(LocalGame).BaseType;
-            var desiredMethod = AccessTools.FirstMethod(typeof(LocalGame).BaseType, method =>
-            {
-                var parms = method.GetParameters();
-                return parms.Length == 2
-                && parms[0].ParameterType == typeof(Profile)
-                && parms[0].Name == "profile"
-                && parms[1].ParameterType == typeof(string)
-                && parms[1].Name == "keyId";
-            });
-
-            Logger.LogDebug($"{this.GetType().Name} Type: {desiredType?.Name}");
-            Logger.LogDebug($"{this.GetType().Name} Method: {desiredMethod?.Name}");
-
-            return desiredMethod;
-        }
-
-        [PatchPrefix]
-        public static bool PatchPrefix(Profile profile, string keyId)
-        {
-            if (string.IsNullOrEmpty(keyId))
-            {
-                return false;
-            }
-
-            // If we are transiting, the key has already been consumed, don't do anything
-            if (TransitController.IsTransit(profile.Id, out string transitLocation))
-            {
-                return false;
-            }
-
-            // Find the entry item in the user's profile
-            Item itemToRemove = null;
-            Item keyItem = profile.Inventory.GetPlayerItems(EPlayerItems.Equipment).FirstOrDefault(item => item.Id == keyId);
-            if (keyItem != null)
-            {
-                KeyComponent keyComponent = keyItem.GetItemComponent<KeyComponent>();
-                if (keyComponent != null)
-                {
-                    if (keyComponent.Template.MaximumNumberOfUsage > 0)
-                    {
-                        keyComponent.NumberOfUsages = keyComponent.NumberOfUsages + 1;
-                        if (keyComponent.NumberOfUsages >= keyComponent.Template.MaximumNumberOfUsage)
-                        {
-                            itemToRemove = keyItem;
-                        }
-                    }
-                }
-                else
-                {
-                    itemToRemove = keyItem;
-                }
-            }
-
-            // If we need to remove the item (Either not a Key, or has hit its use limit), remove it
-            if (itemToRemove != null)
-            {
-                Grid stashGrid = itemToRemove.Parent.Container as Grid;
-                if (stashGrid != null)
-                {
-                    var result = stashGrid.Remove(itemToRemove, false);
-                    if (result.Failed)
-                    {
-                        Logger.LogError(result.Error);
-                    }
-                }
-                else
-                {
-                    Slot slot = itemToRemove.Parent.Container as Slot;
-                    if (slot != null)
-                    {
-                        var result = slot.RemoveItemWithoutRestrictions();
-                        if (result.Failed)
-                        {
-                            Logger.LogError(result.Error);
-                        }
-                    }
-                }
-            }
-
-            // Skip original
-            return false;
+            new MissingSlotViewPatch().Enable();
+            new KeychainWindowWidthPatch().Enable();
+            ModulePatch.Summarise("GildedKeyStorage");
         }
     }
 
@@ -141,19 +58,80 @@ namespace DrakiaXYZ.GildedKeyStorage.ClientMod
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.DeclaredMethod(typeof(AbstractLogger), nameof(AbstractLogger.LogError));
+            // LogError is inlined into ObjectsFactory.AttachMods, which logs the missing bone, so patch the method it ends up calling
+            return AccessTools.DeclaredMethod(
+                typeof(ObjectsFactory.PoolLogger),
+                nameof(ObjectsFactory.PoolLogger.Log),
+                new[] { typeof(LogLevel), typeof(string), typeof(Il2CppReferenceArray<Il2CppSystem.Object>) });
         }
 
         [PatchPrefix]
         private static bool PatchPrefix(string format)
         {
-            // If the log starts with "bone mod_mount_" and contains "item_container", skip it, this is a Gilded "error"
-            if (format.StartsWith("bone mod_mount_") && format.Contains("item_container"))
+            // If the log starts with "bone mod_mount_", skip it, this is a Gilded "error"
+            return format == null || !format.StartsWith("bone mod_mount_", StringComparison.Ordinal);
+        }
+    }
+
+    public class MissingSlotViewPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod()
+        {
+            return AccessTools.DeclaredMethod(typeof(ContainerCollectionView), nameof(ContainerCollectionView.GetViewForSlot));
+        }
+
+        [PatchPrefix]
+        private static bool PatchPrefix(ContainerCollectionView __instance, IContainer container, ref ContainerCollectionView.SlotView __result)
+        {
+            // This is called a lot, so check for the bone first, that way the slot name is only read when the bone is missing
+            if (container == null || __instance.ContainerBones.ContainsKey(container))
             {
-                return false;
+                return true;
             }
 
-            return true;
+            if (container.ID?.StartsWith("mod_mount_", StringComparison.Ordinal) != true)
+            {
+                return true;
+            }
+
+            // The original logs the missing bone and then returns null, so only the log is lost
+            __result = null;
+            return false;
+        }
+    }
+
+    // Open the inspect window for the keychains wide enough for 12 slots per row, instead of 10
+    public class KeychainWindowWidthPatch : ModulePatch
+    {
+        private const float WindowWidth = 875f;
+
+        protected override MethodBase GetTargetMethod()
+        {
+            return AccessTools.DeclaredMethod(typeof(InfoWindow), nameof(InfoWindow.Show));
+        }
+
+        [PatchPrefix]
+        private static void PatchPrefix(InfoWindow __instance, ItemContext itemContext)
+        {
+            if (!IsKeychain(itemContext?.Item?.StringTemplateId))
+            {
+                return;
+            }
+
+            // This is the value the game changes when the window is resized by hand. Each window is a new copy, so nothing needs to be restored
+            var layout = __instance.GetComponent<LayoutElement>();
+            if (layout != null)
+            {
+                layout.preferredWidth = WindowWidth;
+            }
+        }
+
+        // These need to match the IDs in the server's cases.json
+        private static bool IsKeychain(string templateId)
+        {
+            return templateId is "661cb372e5eb56290da76c3e" // Golden Keychain Mk. I
+                or "661cb3743bf00d3d145518b3" // Golden Keychain Mk. II
+                or "661cb376b16226f648eb0cdc"; // Golden Keychain Mk. III
         }
     }
 }

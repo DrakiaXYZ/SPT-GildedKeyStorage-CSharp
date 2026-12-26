@@ -98,8 +98,8 @@ public class GildedKeyStorageMod(
             {
                 Name = newCase.Name,
                 IsAlwaysAvailableForInsurance = true,
-                InsuranceDisabled = !config.GetConfig().CasesInsuranceEnabled,
-                CanSellOnRagfair = !config.GetConfig().CasesFleaBanned,
+                InsuranceDisabled = !config.GetConfig().CasesInsuranceEnabled!.Value,
+                CanSellOnRagfair = !config.GetConfig().CasesFleaBanned!.Value,
                 DiscardLimit = -1,
                 Prefab = new Prefab
                 {
@@ -336,7 +336,7 @@ public class GildedKeyStorageMod(
                     itemProperties.Weight = 0;
                 }
 
-                itemProperties.InsuranceDisabled = !config.GetConfig().KeyInsuranceEnabled;
+                itemProperties.InsuranceDisabled = !config.GetConfig().KeyInsuranceEnabled!.Value;
 
                 // If keys are to be set to no limit, and we're either not using the finite keys list, or this key doesn't exist
                 // in it, set the key max usage to 0 (infinite)
@@ -366,7 +366,8 @@ public class GildedKeyStorageMod(
                     var filters = grid.Properties?.Filters;
                     if (filters?.Count() > 0)
                     {
-                        filters.First().ExcludedFilter?.RemoveWhere(x => templateTable.Items[x].Type == "Item" && itemHelper.IsOfBaseclass(x, BaseClasses.KEY));
+                        // Some containers exclude items that don't exist in the database, so make sure to check the item exists
+                        filters.First().ExcludedFilter?.RemoveWhere(x => itemTable.TryGetValue(x, out var excludedItem) && excludedItem.Type == "Item" && itemHelper.IsOfBaseclass(x, BaseClasses.KEY));
                     }
                 }
             }
@@ -379,8 +380,9 @@ public class GildedKeyStorageMod(
         var labsAccessRestriction = restrictionInRaid.FirstOrDefault(x => x.TemplateId == ItemTpl.KEYCARD_TERRAGROUP_LABS_ACCESS);
         if (labsAccessRestriction != null)
         {
-            labsAccessRestriction.MaxInLobby = limitAmount;
-            labsAccessRestriction.MaxInRaid = limitAmount;
+            // Only ever raise the limit, the default may already be higher than ours
+            labsAccessRestriction.MaxInLobby = Math.Max(labsAccessRestriction.MaxInLobby, limitAmount);
+            labsAccessRestriction.MaxInRaid = Math.Max(labsAccessRestriction.MaxInRaid, limitAmount);
         }
     }
 }
